@@ -5,7 +5,7 @@ from fastapi import FastAPI, Depends, HTTPException
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.core.config import APP_NAME
+from app.core.config import APP_NAME, ENVIRONMENT, ADMIN_API_KEY
 from app.core.database import Base, engine, get_db
 from app.models import entities  # Register database models
 
@@ -20,6 +20,8 @@ logger = logging.getLogger("juniper")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if ENVIRONMENT != "development" and (ADMIN_API_KEY == "local-development-key" or len(ADMIN_API_KEY) < 32):
+        raise RuntimeError("Production requires a strong ADMIN_API_KEY of at least 32 characters")
     Base.metadata.create_all(bind=engine)
     logger.info("application_started")
     yield
@@ -42,3 +44,7 @@ def ready(db: Session = Depends(get_db)):
     except Exception:
         logger.exception("database_readiness_check_failed")
         raise HTTPException(status_code=503, detail="Service not ready")
+
+
+from app.api import router as ingestion_router
+app.include_router(ingestion_router)

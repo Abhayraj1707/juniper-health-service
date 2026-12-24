@@ -22,3 +22,8 @@ data/*
 # Test / coverage
 .coverage
 htmlcov/
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3

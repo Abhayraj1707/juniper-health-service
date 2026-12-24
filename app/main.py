@@ -30,6 +30,16 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title=APP_NAME, lifespan=lifespan)
 
+@app.get("/")
+def root():
+    return {
+        "service": APP_NAME,
+        "status": "running",
+        "docs": "/docs",
+        "health": "/health",
+        "readiness": "/ready",
+    }
+
 
 @app.get("/health")
 def health():

@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: juniper-health-service
+    runtime: docker
+    plan: free
+    healthCheckPath: /ready
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: DEFAULT_TENANT_ID
+        value: juniper-hills
+      - key: ADMIN_API_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: juniper-health-db
+          property: connectionString
+
+databases:
+  - name: juniper-health-db
+    plan: free
+    databaseName: juniper_health
+    user: juniper

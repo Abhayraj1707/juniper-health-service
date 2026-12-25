@@ -123,3 +123,16 @@ class OutreachOutcome(Base):
         UniqueConstraint("tenant_id", "idempotency_key", name="uq_outcome_idempotency"),
         Index("ix_outcomes_member", "tenant_id", "member_key"),
     )
+
+
+class ExportAudit(Base):
+    __tablename__ = "export_audits"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    export_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    exported_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    suppressed_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )

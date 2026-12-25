@@ -13,3 +13,5 @@ PRIORITY_GAP_WEIGHT = int(os.getenv("PRIORITY_GAP_WEIGHT", "10"))
 MAX_SCORED_GAPS = int(os.getenv("MAX_SCORED_GAPS", "5"))
 
 ADMIN_API_KEY = os.getenv("ADMIN_API_KEY", "local-development-key")
+
+SMS_MESSAGE_TEMPLATE_ID = os.getenv("SMS_MESSAGE_TEMPLATE_ID", "CALL_CARE_TEAM")

@@ -1,9 +1,13 @@
 import hmac
+import csv
+import io
+import re
 import tempfile
-from app.core.config import PRIORITY_RISK_WEIGHT, PRIORITY_GAP_WEIGHT, MAX_SCORED_GAPS, ADMIN_API_KEY, DEFAULT_TENANT_ID
+from app.core.config import PRIORITY_RISK_WEIGHT, PRIORITY_GAP_WEIGHT, MAX_SCORED_GAPS, ADMIN_API_KEY, DEFAULT_TENANT_ID, SMS_MESSAGE_TEMPLATE_ID
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Header, File, UploadFile
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -87,7 +91,7 @@ from typing import Optional
 from uuid import uuid4
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, desc
-from app.models.entities import Member, Claim, IngestRun, RejectedRow, OutreachOutcome
+from app.models.entities import Member, Claim, IngestRun, RejectedRow, OutreachOutcome, ExportAudit
 
 
 class LookupRequest(BaseModel):
@@ -287,3 +291,90 @@ def ingestion_status(db: Session = Depends(get_db)):
             for r in runs
         ],
     }
+
+
+@router.get("/exports/lumenfield-sms.csv")
+def export_lumenfield_sms(db: Session = Depends(get_db)):
+    """Generate the minimum-necessary Lumenfield SMS outreach CSV."""
+
+    members = db.scalars(
+        select(Member)
+        .where(Member.tenant_id == DEFAULT_TENANT_ID)
+        .order_by(Member.member_key)
+    ).all()
+
+    output = io.StringIO(newline="")
+    writer = csv.writer(output, lineterminator="\n")
+    writer.writerow([
+        "member_key",
+        "first_name",
+        "phone",
+        "preferred_language",
+        "message_template_id",
+    ])
+
+    exported_count = 0
+    suppressed_count = 0
+
+    for member in members:
+        data = member.data or {}
+
+        if member.outreach_consent != "granted" or member.deceased_date:
+            suppressed_count += 1
+            continue
+
+        if not member.phone_valid:
+            suppressed_count += 1
+            continue
+
+        raw_phone = str(data.get("phone") or "").strip()
+        digits = re.sub(r"\D", "", raw_phone)
+
+        # Accept E.164 numbers or normalize 10-digit US numbers.
+        if re.fullmatch(r"\+[1-9]\d{7,14}", raw_phone):
+            phone = raw_phone
+        elif re.fullmatch(r"\d{10}", digits) and not raw_phone.startswith("+"):
+            phone = "+1" + digits
+        else:
+            suppressed_count += 1
+            continue
+
+        first_name = str(data.get("first_name") or "").strip()
+        language = str(data.get("preferred_language") or "").strip().lower()
+
+        # Do not export incomplete or unsupported vendor fields.
+        if not first_name or language not in {"en", "es"}:
+            suppressed_count += 1
+            continue
+
+        writer.writerow([
+            member.member_key,
+            first_name,
+            phone,
+            language,
+            SMS_MESSAGE_TEMPLATE_ID,
+        ])
+        exported_count += 1
+
+    audit = ExportAudit(
+        tenant_id=DEFAULT_TENANT_ID,
+        export_type="lumenfield_sms",
+        exported_count=exported_count,
+        suppressed_count=suppressed_count,
+    )
+    db.add(audit)
+    db.commit()
+
+    output.seek(0)
+    headers = {
+        "Content-Disposition": 'attachment; filename="lumenfield_sms.csv"',
+        "Cache-Control": "no-store",
+        "X-Export-Run-Id": str(audit.id),
+        "X-Exported-Count": str(exported_count),
+        "X-Suppressed-Count": str(suppressed_count),
+    }
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers=headers,
+    )

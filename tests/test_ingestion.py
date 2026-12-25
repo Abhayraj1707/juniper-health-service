@@ -160,3 +160,84 @@ def test_worklist_priority_and_suppression():
         assert result["suppressed_count"] == 3
         assert result["worklist"][0]["priority_score"] == 100
         assert result["worklist"][0]["open_gaps"] == ["CBP", "COL-E"]
+
+
+def test_lumenfield_sms_export():
+    import asyncio
+    from app.api import export_lumenfield_sms
+    from app.models.entities import ExportAudit
+
+    test_engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(bind=test_engine)
+    TestSession = sessionmaker(bind=test_engine)
+
+    with TestSession() as db:
+        db.add_all([
+            Member(
+                tenant_id="juniper-hills",
+                member_key="SMS-001",
+                data={
+                    "first_name": "Alex",
+                    "phone": "5551234567",
+                    "preferred_language": "en",
+                    "open_gaps": ["CBP"],
+                },
+                outreach_consent="granted",
+                deceased_date=None,
+                phone_valid=True,
+            ),
+            Member(
+                tenant_id="juniper-hills",
+                member_key="SMS-002",
+                data={"first_name": "Opted", "phone": "5551234568"},
+                outreach_consent="revoked",
+                deceased_date=None,
+                phone_valid=True,
+            ),
+            Member(
+                tenant_id="juniper-hills",
+                member_key="SMS-003",
+                data={"first_name": "Deceased", "phone": "5551234569"},
+                outreach_consent="granted",
+                deceased_date="2026-01-01",
+                phone_valid=True,
+            ),
+            Member(
+                tenant_id="juniper-hills",
+                member_key="SMS-004",
+                data={
+                    "first_name": "Invalid",
+                    "phone": "5551234570",
+                    "preferred_language": "en",
+                },
+                outreach_consent="granted",
+                deceased_date=None,
+                phone_valid=False,
+            ),
+        ])
+        db.commit()
+
+        response = export_lumenfield_sms(db)
+        content = asyncio.run(_read_streaming_response(response))
+
+        lines = content.decode("utf-8").strip().splitlines()
+        assert lines[0] == (
+            "member_key,first_name,phone,preferred_language,message_template_id"
+        )
+        assert len(lines) == 2
+        assert "SMS-001,Alex,+15551234567,en,CALL_CARE_TEAM" in lines[1]
+        assert "open_gaps" not in content.decode("utf-8")
+        assert response.headers["cache-control"] == "no-store"
+        assert db.query(ExportAudit).count() == 1
+        audit = db.query(ExportAudit).one()
+        assert audit.exported_count == 1
+        assert audit.suppressed_count == 3
+
+    test_engine.dispose()
+
+
+async def _read_streaming_response(response):
+    chunks = []
+    async for chunk in response.body_iterator:
+        chunks.append(chunk if isinstance(chunk, bytes) else chunk.encode())
+    return b"".join(chunks)
